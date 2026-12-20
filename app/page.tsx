@@ -1,4 +1,5 @@
 import { SpendForm } from "@/components/spend-form";
+import { InteractiveConcierge } from "@/components/interactive-concierge";
 
 import Link from "next/link";
 
@@ -20,6 +21,7 @@ export default function Home() {
                     <nav className="hidden md:flex items-center gap-8 text-sm font-bold uppercase tracking-widest text-sky-300/60">
                         <Link href="#how-it-works" className="hover:text-white transition-colors">How it Works</Link>
                         <Link href="#features" className="hover:text-white transition-colors">Features</Link>
+                        <Link href="#concierge" className="hover:text-white transition-colors">Gemini Concierge</Link>
                     </nav>
 
                     <Link href="#audit-form" className="rounded-full bg-sky-500 px-6 py-2.5 text-sm font-bold text-white hover:bg-sky-400 shadow-[0_0_20px_rgba(14,165,233,0.4)] transition-all">
@@ -259,12 +261,24 @@ export default function Home() {
 
             {/* Audit Form Section (Integrated into the flow) */}
             <section id="audit-form" className="py-24 relative">
-                <div className="mx-auto max-w-4xl px-6">
-                    <div className="text-center mb-16">
-                        <h2 className="text-3xl font-bold mb-4">Start Your Audit</h2>
-                        <p className="text-zinc-400">Enter your current AI tool stack below to see how much you can save.</p>
+                <div className="mx-auto max-w-5xl px-6">
+                    <div className="text-center mb-12">
+                        <h2 className="text-3xl font-bold mb-4">Start Your Requirements-Driven AI Audit</h2>
+                        <p className="text-zinc-400">Enter your AI tools, budget target, compliance rules, and workflow goals—Gemini AI handles the rest.</p>
                     </div>
                     <SpendForm />
+                </div>
+            </section>
+
+            {/* Interactive Gemini Concierge Section */}
+            <section id="concierge" className="py-24 border-t border-white/5 bg-blue-950/50">
+                <div className="mx-auto max-w-4xl px-6">
+                    <div className="text-center mb-12">
+                        <h2 className="text-sm font-bold uppercase tracking-[0.3em] text-sky-500 mb-4">Live Gemini AI</h2>
+                        <h3 className="text-4xl font-black text-white">Ask Your Stack Concierge</h3>
+                        <p className="mt-3 text-sky-100/60">Get instant, requirements-aware recommendations synced with your entered tools and constraints.</p>
+                    </div>
+                    <InteractiveConcierge />
                 </div>
             </section>
         </main>

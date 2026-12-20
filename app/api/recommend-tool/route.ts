@@ -1,66 +1,107 @@
 import { NextResponse } from "next/server";
 import OpenAI from "openai";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { generateGeminiJson, resolveGeminiApiKey } from "@/lib/gemini";
 
-const openai = process.env.OPENAI_API_KEY 
-    ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) 
+const openai = process.env.OPENAI_API_KEY
+    ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
     : null;
 
-const genAI = process.env.GOOGLE_GENERATIVE_AI_API_KEY 
-    ? new GoogleGenerativeAI(process.env.GOOGLE_GENERATIVE_AI_API_KEY) 
-    : null;
+type RecommendPayload = {
+    recommendedTool: string;
+    reasoning: string;
+    proTip: string;
+    estimatedMonthlyCost?: string;
+    fitsRequirements?: boolean;
+};
 
 export async function POST(req: Request) {
     try {
         const body = await req.json();
-        const task = body.task;
+        const task: string = body.task;
         let userStack = body.userStack;
+        const requirements = body.requirements;
+        const teamSize = body.teamSize;
+        const useCase = body.useCase;
+        const geminiApiKey = body.geminiApiKey;
 
-        if (!task) return NextResponse.json({ error: "Missing query" }, { status: 400 });
+        if (!task || !task.trim()) {
+            return NextResponse.json({ error: "Missing query" }, { status: 400 });
+        }
 
         const taskLower = task.toLowerCase().trim();
 
-        // Conversational handling for non-tool queries
+        // Conversational handling for pure greetings
         const greetings = ["hi", "hello", "hey", "hola", "yo", "good morning", "good afternoon"];
         const simpleHelp = ["i want help", "help me", "what can you do", "who are you"];
 
-        if (greetings.some(g => taskLower.startsWith(g)) || simpleHelp.some(h => taskLower.includes(h))) {
+        if (
+            (greetings.some((g) => taskLower === g || taskLower.startsWith(`${g} `)) &&
+                taskLower.length < 25) ||
+            simpleHelp.some((h) => taskLower.includes(h))
+        ) {
             return NextResponse.json({
-                recommendedTool: "Your Personal AI Concierge",
-                reasoning: `Hello! I'm your dedicated Credex AI assistant. I have extensive knowledge of the current AI tool landscape. I can help you find free alternatives, compare pricing, or tell you which model in your stack is best for a specific task. Try asking: "Should I keep ChatGPT or Claude?" or "Which tool is best for research?"`,
-                proTip: "I work best when you ask about specific workflows or tool comparisons!",
-                isConversational: true
+                recommendedTool: "Credex Gemini AI Concierge",
+                reasoning:
+                    "Hello! I'm your Credex AI Concierge powered by Google Gemini. Share your workflow, budget, or compliance needs—or ask which tool in your stack handles a task best—and I'll give you a tailored recommendation.",
+                proTip:
+                    "Try asking: \"Should we keep both Cursor and Copilot under a $300/mo budget?\" or \"Which model fits SOC2 coding workflows?\"",
+                isConversational: true,
             });
         }
 
-        // Use Global Stack if none provided
         if (!userStack || userStack.length === 0) {
             userStack = [
-                { tool: "ChatGPT (GPT-4o)", plan: "Pro" },
-                { tool: "Claude 3.5 Sonnet", plan: "Pro" },
+                { tool: "ChatGPT (GPT-4o)", plan: "Plus" },
+                { tool: "Claude", plan: "Pro" },
                 { tool: "Perplexity AI", plan: "Pro" },
-                { tool: "Cursor AI", plan: "Pro" },
-                { tool: "Jasper", plan: "Pro" }
+                { tool: "Cursor", plan: "Pro" },
+                { tool: "Gemini", plan: "Advanced" },
             ];
         }
 
-        const toolNames = userStack.map((t: any) => t.tool).join(", ");
+        const toolSummary = (userStack as Array<{ tool: string; originalPlan?: string; plan?: string }>)
+            .map((t) => `${t.tool}${t.originalPlan || t.plan ? ` (${t.originalPlan || t.plan})` : ""}`)
+            .join(", ");
 
-        // 1. Try Gemini
-        if (genAI) {
-            const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-            const prompt = `You are a high-end AI Tool Consultant named Credex Concierge. 
-            The user has these tools in their stack: ${toolNames}. 
-            User question: "${task}". 
-            If they ask for a recommendation, pick the best tool and explain why. 
-            If they ask a general question or just chat, answer like a human with deep knowledge of AI productivity.
-            Return ONLY a JSON object: {"recommendedTool": "...", "reasoning": "...", "proTip": "..."}`;
-            
-            const result = await model.generateContent(prompt);
-            const response = result.response.text();
-            // Clean the response if Gemini wraps it in markdown blocks
-            const jsonStr = response.replace(/```json|```/g, "").trim();
-            return NextResponse.json(JSON.parse(jsonStr));
+        const requirementsContext = requirements
+            ? `
+User Requirements & Constraints:
+- Team Size: ${teamSize || "Not specified"}
+- Primary Use Case: ${useCase || "Not specified"}
+- Target Monthly Budget: ${requirements.monthlyBudget ? `$${requirements.monthlyBudget}/mo` : "Flexible"}
+- Optimization Priority: ${requirements.priority || "balanced"}
+- Compliance Needs: ${requirements.complianceNeeds?.length ? requirements.complianceNeeds.join(", ") : "None"}
+- Required Capabilities: ${requirements.requiredCapabilities?.length ? requirements.requiredCapabilities.join(", ") : "Not specified"}
+- Custom Notes: ${requirements.customNotes || "None"}`
+            : "";
+
+        // 1. Try Gemini AI
+        if (resolveGeminiApiKey(geminiApiKey)) {
+            try {
+                const prompt = `You are Credex AI Concierge, a sharp AI Spend & Workflow Strategist.
+The user currently has these tools in their stack: ${toolSummary}.
+${requirementsContext}
+
+User Question / Requirement: "${task}"
+
+Give a direct, tailored answer respecting their stack, budget, priority, and compliance constraints.
+Return ONLY valid JSON:
+{
+  "recommendedTool": "Best tool or action name",
+  "reasoning": "Clear 2-3 sentence tailored recommendation referencing their stack and requirements",
+  "proTip": "Concrete cost-saving or workflow tip",
+  "estimatedMonthlyCost": "Optional short cost estimate e.g. $20/seat or $0 (already in stack)",
+  "fitsRequirements": true
+}`;
+
+                const { data, modelUsed } = await generateGeminiJson<RecommendPayload>(prompt, {
+                    apiKeyOverride: geminiApiKey,
+                    temperature: 0.35,
+                });
+                return NextResponse.json({ ...data, poweredBy: "gemini", modelUsed });
+            } catch (geminiErr) {
+                console.warn("[API/RECOMMEND-TOOL] Gemini error, falling back:", geminiErr);
+            }
         }
 
         // 2. Try OpenAI
@@ -68,40 +109,68 @@ export async function POST(req: Request) {
             const response = await openai.chat.completions.create({
                 model: "gpt-4o-mini",
                 messages: [
-                    { role: "system", content: "You are a tool recommendation expert. Reply only in valid JSON." },
-                    { role: "user", content: `User stack: ${toolNames}. Question: ${task}. Return JSON: {"recommendedTool", "reasoning", "proTip"}` }
+                    { role: "system", content: "You are an AI tool & spend consultant. Reply only in valid JSON." },
+                    {
+                        role: "user",
+                        content: `User stack: ${toolSummary}. ${requirementsContext} Question: ${task}. Return JSON: {"recommendedTool", "reasoning", "proTip"}`,
+                    },
                 ],
-                response_format: { type: "json_object" }
+                response_format: { type: "json_object" },
             });
-            return NextResponse.json(JSON.parse(response.choices[0]?.message?.content || "{}"));
+            return NextResponse.json({
+                ...JSON.parse(response.choices[0]?.message?.content || "{}"),
+                poweredBy: "openai",
+            });
         }
 
-        // 3. Smarter Mock Fallback (if no keys)
-        const stackLower = userStack.map((t: any) => t.tool.toLowerCase());
+        // 3. Requirements-aware local fallback
+        const stackLower = (userStack as Array<{ tool: string }>).map((t) => String(t.tool).toLowerCase());
+        const needsPrivacy = requirements?.complianceNeeds?.some(
+            (c: string) => c.includes("SOC2") || c.includes("HIPAA")
+        );
         let winner = userStack[0].tool;
-        let reason = "This tool offers the most balanced feature set for your current requirements.";
-        let tip = "Try using a detailed system prompt to unlock its full potential.";
+        let reason =
+            "This tool offers the most balanced capability-to-cost ratio for your stated requirements.";
+        let tip = "Consolidate overlapping seats first before adding new subscriptions.";
 
-        if (taskLower.includes("code") || taskLower.includes("program")) {
-            winner = stackLower.some((s: string) => s.includes("cursor")) ? "Cursor" : "Claude 3.5 Sonnet";
-            reason = `${winner} has a deeper understanding of complex architectural patterns and generates fewer bugs in my benchmarks.`;
-            tip = "Be specific about the library versions you are using.";
-        } else if (taskLower.includes("research") || taskLower.includes("search")) {
-            winner = stackLower.some((s: string) => s.includes("perplexity")) ? "Perplexity" : "ChatGPT (Browse Mode)";
-            reason = `${winner} is built specifically for real-time indexing, ensuring you don't get 'hallucinated' data from 2023.`;
-            tip = "Ask for citations to verify the source directly.";
-        } else if (taskLower.includes("write") || taskLower.includes("creative")) {
-            winner = stackLower.some((s: string) => s.includes("claude")) ? "Claude 3.5 Sonnet" : "ChatGPT";
-            reason = "This model has the most natural, human-like cadence for creative prose and professional emails.";
-            tip = "Describe the intended audience clearly for better tone matching.";
-        } else if (taskLower.includes("cancel") || taskLower.includes("redundant") || taskLower.includes("save")) {
-            winner = "Credex Optimization Engine";
-            reason = "Most users can cancel Jasper if they have ChatGPT, or cancel Copilot if they have Cursor. Consolidation is key.";
-            tip = "Check your 'Overlap Score' in the full audit report for more details.";
+        if (taskLower.includes("code") || taskLower.includes("program") || taskLower.includes("react") || taskLower.includes("ide")) {
+            winner = stackLower.some((s: string) => s.includes("cursor"))
+                ? needsPrivacy
+                    ? "Cursor Business"
+                    : "Cursor Pro"
+                : "Claude / Cursor";
+            reason = `${winner} provides codebase-wide context and agentic refactoring, eliminating the need to pay separately for GitHub Copilot.`;
+            tip = needsPrivacy
+                ? "Enable Enforced Privacy Mode in Cursor Business to satisfy zero-data-retention requirements."
+                : "Use Pro ($20/mo) rather than Business unless you strictly need org-wide SOC2 billing controls.";
+        } else if (taskLower.includes("research") || taskLower.includes("search") || taskLower.includes("citation")) {
+            winner = stackLower.some((s: string) => s.includes("perplexity"))
+                ? "Perplexity Pro"
+                : "Gemini / ChatGPT Search";
+            reason = `${winner} excels at live web retrieval with source citations, preventing stale answers.`;
+            tip = "If your budget is tight, Gemini and ChatGPT already cover general web search without an extra $20/seat.";
+        } else if (taskLower.includes("write") || taskLower.includes("content") || taskLower.includes("jasper") || taskLower.includes("copy")) {
+            winner = stackLower.some((s: string) => s.includes("claude"))
+                ? "Claude (Projects)"
+                : "ChatGPT (Custom GPTs)";
+            reason =
+                "Native frontier models with saved brand-voice instructions outperform high-priced copywriting wrappers like Jasper ($49-$69/seat).";
+            tip = "Cancel wrapper tools and upload your style guide into a shared Claude Project or Custom GPT.";
+        } else if (taskLower.includes("cancel") || taskLower.includes("redundant") || taskLower.includes("save") || taskLower.includes("budget")) {
+            winner = "Credex Consolidation Plan";
+            reason =
+                "Your biggest immediate wins come from removing Copilot when using Cursor/Windsurf, and replacing single-purpose writing wrappers with Claude or ChatGPT.";
+            tip = requirements?.monthlyBudget
+                ? `Run the full audit above with your $${requirements.monthlyBudget}/mo target budget to get exact seat cuts.`
+                : "Set a target monthly budget in the Requirements section above to see exact savings targets.";
         }
 
-        return NextResponse.json({ recommendedTool: winner, reasoning: reason, proTip: tip });
-
+        return NextResponse.json({
+            recommendedTool: winner,
+            reasoning: reason,
+            proTip: tip,
+            poweredBy: "rules-fallback",
+        });
     } catch (error) {
         console.error("Error in recommend-tool:", error);
         return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
